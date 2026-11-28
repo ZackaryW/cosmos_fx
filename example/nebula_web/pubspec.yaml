@@ -1,0 +1,20 @@
+name: nebula_web
+description: A browser viewer for the packaged Cosmos FX nebula.
+publish_to: none
+environment:
+  sdk: ^3.6.0
+dependencies:
+  flutter:
+    sdk: flutter
+  cosmos_fx:
+    path: ../..
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/presets/v2/42/
+  fonts:
+    - family: Observatory
+      fonts:
+        - asset: assets/fonts/roboto-regular.ttf
+        - asset: assets/fonts/roboto-medium.ttf
+          weight: 500

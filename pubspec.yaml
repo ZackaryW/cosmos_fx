@@ -1,0 +1,16 @@
+name: cosmos_fx
+description: A layered Flutter effects engine and a live nebula scene.
+version: 0.1.0
+environment:
+  sdk: ^3.6.0
+  flutter: '>=3.47.0'
+dependencies:
+  flutter:
+    sdk: flutter
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  image: ^4.13.1
+flutter:
+  shaders:
+    - packages/cosmos_fx/shaders/nebula_detail.frag
