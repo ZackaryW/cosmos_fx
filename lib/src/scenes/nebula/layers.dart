@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui';
 import 'package:flutter/foundation.dart' show kIsWeb, kIsWasm;
 import '../../../engine.dart';
-import 'artwork.dart';
+import 'motion.dart';
 
 /// Three emission colors, mixed by the seed's outer, body and core weights.
 class NebulaGradient {
@@ -114,6 +114,7 @@ class CloudLayer extends _TimedLayer {
         pass == CloudPass.rim ? BlendMode.screen : BlendMode.srcOver;
     _paint.color =
         Color.fromRGBO(255, 255, 255, pass == CloudPass.dust ? .94 : 1);
+    localAmount = pass == CloudPass.dust ? .18 : 0;
     setTint(tint);
     for (var row = 0; row <= _rows; row++) {
       for (var col = 0; col <= _cols; col++) {
@@ -147,10 +148,17 @@ class CloudLayer extends _TimedLayer {
     final amount = 2 * value - 1;
     final width = image.width.toDouble(), height = image.height.toDouble();
     final shader = detailProgram!.fragmentShader()
-      ..setImageSampler(0, image, filterQuality: FilterQuality.low)
       ..setFloat(0, width)
       ..setFloat(1, height)
       ..setFloat(2, amount > 0 ? 2.1 * amount : amount);
+    // Older SDKs expose only the two-argument sampler. Prefer bilinear
+    // sampling for fine folds when the renderer supports it.
+    final Function sampler = shader.setImageSampler;
+    if (sampler is void Function(int, Image, {FilterQuality filterQuality})) {
+      sampler(0, image, filterQuality: FilterQuality.low);
+    } else {
+      shader.setImageSampler(0, image);
+    }
     final recorder = PictureRecorder();
     Canvas(recorder)
         .drawRect(Rect.fromLTWH(0, 0, width, height), Paint()..shader = shader);
@@ -183,13 +191,21 @@ class CloudLayer extends _TimedLayer {
   final _uv = Float32List(_points * 2), _xy = Float32List(_points * 2);
   final _indices = Uint16List(_cols * _rows * 6);
   double? _meshTime;
-  double _motion = 1;
-  void setMotion(double value) {
-    if (value != _motion) {
-      _motion = value;
-      _meshTime = null;
-    }
+  MotionOscillator flow = MotionOscillator(.11), local = MotionOscillator(.17);
+  double strength = 1, localAmount = 0;
+  bool followFlow = true;
+
+  void configureMotion(MotionOscillator shared, MotionOscillator own,
+      double amount, double drift, bool follow) {
+    flow = shared;
+    local = own;
+    strength = amount;
+    localAmount = drift;
+    followFlow = follow;
+    _meshTime = null;
   }
+
+  void setEmissionBlend(BlendMode mode) => _paint.blendMode = mode;
 
   void setOpacity(double value) {
     _paint.color = Color.fromRGBO(255, 255, 255, value);
@@ -221,6 +237,36 @@ class CloudLayer extends _TimedLayer {
         [...row(tint.r), ...row(tint.g), ...row(tint.b), 0, 0, 0, tint.a, 0]);
   }
 
+  void setDustMask(Color tint, {required bool thin}) {
+    if (!thin) {
+      setTint(tint);
+      return;
+    }
+    // Keep the densest lanes while thinning the veil surrounding them.
+    _paint.colorFilter = ColorFilter.matrix([
+      0,
+      0,
+      0,
+      0,
+      tint.r * 255,
+      0,
+      0,
+      0,
+      0,
+      tint.g * 255,
+      0,
+      0,
+      0,
+      0,
+      tint.b * 255,
+      0,
+      0,
+      0,
+      1.45 * tint.a,
+      -60 * tint.a,
+    ]);
+  }
+
   void setTint(Color tint) {
     _paint.colorFilter = ColorFilter.mode(
         tint, pass == CloudPass.dust ? BlendMode.srcIn : BlendMode.modulate);
@@ -231,25 +277,23 @@ class CloudLayer extends _TimedLayer {
     if (s.isEmpty) return;
     final w = image.width.toDouble(), h = image.height.toDouble();
     if (_meshTime != t) {
-      final strength = _motion *
-          (switch (pass) {
-            CloudPass.gas => .009,
-            CloudPass.rim => .014,
-            CloudPass.dust => .025
-          });
-      final shift = pass.index * 2.2;
+      final shared = flow.angle(t), own = local.angle(t);
+      // The luminous center is quiet. The outer folds share one deformation
+      // across emission and rim masks even when their resolution differs.
       for (var i = 0; i < _uv.length; i += 2) {
         final u = _uv[i] / w, v = _uv[i + 1] / h;
+        final x = u - .45, y = v - .50;
+        final envelope = (5 * (x * x + y * y)).clamp(.07, 1.0);
+        final broad = followFlow ? strength * .012 * envelope : 0.0;
+        final fine = strength * localAmount * .012;
         _xy[i] = _uv[i] +
             w *
-                strength *
-                (math.sin(5 * v + t * .23 + shift) +
-                    .45 * math.sin(u * 7 - v * 4 - t * .3));
+                (broad * math.sin(4 * v + shared) +
+                    fine * math.sin(6 * v - 2 * u - own));
         _xy[i + 1] = _uv[i + 1] +
             h *
-                strength *
-                (math.cos(5 * u - t * .19 + shift) +
-                    .5 * math.sin(6 * v + u * 4 + t * .27));
+                (broad * math.cos(4 * u - shared) +
+                    fine * math.cos(5 * u + 2 * v + own));
       }
       _mesh?.dispose();
       _mesh = Vertices.raw(VertexMode.triangles, _xy,
@@ -277,6 +321,8 @@ class StarLayer extends _TimedLayer {
       _spike = Rect.fromLTWH(64, 0, 64, 64);
   final Image atlas;
   List<NebulaStar> stars;
+  MotionOscillator twinkle = MotionOscillator(.62);
+  double twinkleStrength = .65;
   double density;
   Color tint;
   final _batch = SpriteBatch(maxCount);
@@ -284,11 +330,15 @@ class StarLayer extends _TimedLayer {
   @override
   void paint(Canvas canvas, Size size) {
     final n = (density * maxCount).round();
-    final rgb = tint.toARGB32() & 0xffffff;
+    final angle = twinkle.angle(t);
+    // ignore: deprecated_member_use // Flutter 3.27 packed ARGB.
+    final rgb = tint.value & 0xffffff;
     _batch.clear();
     for (var i = 0; i < n; i++) {
       final star = stars[i];
-      final pulse = .72 + .28 * math.sin(t * (.55 + star.scale) + star.phase);
+      final harmonic = star.spiked ? 2 : 1;
+      final pulse = 1 -
+          .3 * twinkleStrength * (1 - math.sin(harmonic * angle + star.phase));
       final scale = star.scale * (.92 + .08 * pulse);
       final alpha = (255 * tint.a * pulse * (star.spiked ? 1 : .88)).round();
       _batch.add(star.spiked ? _spike : _point,
@@ -298,40 +348,5 @@ class StarLayer extends _TimedLayer {
           color: (alpha << 24) | rgb);
     }
     _batch.draw(canvas, atlas, _paint);
-  }
-}
-
-class NebulaComposition {
-  NebulaComposition(
-      NebulaArtwork art, int seed, double density, NebulaPalette palette,
-      {NebulaPhase? timeline})
-      : phase = timeline ?? NebulaPhase() {
-    gas = CloudLayer(phase, art['gas'], CloudPass.gas, palette.gas,
-        detailProgram: art.detailProgram)
-      ..setGradient(palette.gradient, palette.gas);
-    rim = CloudLayer(phase, art['rim'], CloudPass.rim, palette.rim);
-    dust = CloudLayer(phase, art['dust'], CloudPass.dust, palette.dust,
-        detailProgram: art.detailProgram);
-    setCrispness(palette.rim, gas: .5, dust: .5, rim: .5);
-    stars = StarLayer(phase, art['stars'], seed, density, palette.stars);
-    scene = FxScene([gas, rim, dust, stars]);
-  }
-  void setCrispness(Color tint,
-      {required double gas, required double dust, required double rim}) {
-    this.gas.setFoldCrispness(gas);
-    this.dust.setFoldCrispness(dust);
-    this.rim.setRimProfile(tint, rim,
-        packed: this.rim.image.width == this.gas.image.width);
-  }
-
-  final NebulaPhase phase;
-  late final CloudLayer gas, rim, dust;
-  late final StarLayer stars;
-  late final FxScene scene;
-  void dispose() {
-    scene.dispose();
-    gas.dispose();
-    rim.dispose();
-    dust.dispose();
   }
 }

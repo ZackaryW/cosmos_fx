@@ -1,7 +1,16 @@
 import 'dart:ui';
+import 'package:cosmos_fx/engine.dart';
 import 'package:cosmos_fx/src/scenes/nebula/artwork.dart';
 import 'package:cosmos_fx/src/scenes/nebula/layers.dart';
-import 'package:cosmos_fx/scenes.dart' show NebulaScene, NebulaTheme;
+import 'package:cosmos_fx/src/scenes/nebula/composition.dart';
+import 'package:cosmos_fx/scenes.dart'
+    show
+        NebulaScene,
+        NebulaTheme,
+        NebulaSceneManager,
+        NebulaLayer,
+        NebulaBaseAsset,
+        NebulaLayerKind;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show DefaultAssetBundle, SizedBox;
 import 'package:flutter_test/flutter_test.dart';
@@ -59,6 +68,159 @@ void main() {
     expect([shared.gasCrispness, shared.dustCrispness, shared.rimCrispness],
         [.6, .2, .6]);
   });
+  test('scene manager preserves IDs and properties through stack edits', () {
+    expect(
+        () => NebulaSceneManager(const [
+              NebulaLayer('a', NebulaLayerKind.core),
+              NebulaLayer('a', NebulaLayerKind.rim)
+            ]),
+        throwsArgumentError);
+    final manager = NebulaSceneManager([]);
+    var edits = 0;
+    manager.addListener(() => edits++);
+    for (final kind in NebulaLayerKind.values) {
+      final base = manager.add(kind);
+      final other = manager.duplicate(base.id);
+      manager
+          .update(other.copyWith(opacity: .4, offset: const Offset(.1, -.2)));
+      manager.move(other.id, 0);
+      expect(manager.layers.first.id, other.id);
+      expect(manager.layers.first.opacity, .4);
+      expect(manager.layers.first.offset, const Offset(.1, -.2));
+      expect(manager.layers.singleWhere((l) => l.id == base.id).opacity, 1);
+    }
+    expect(manager.layers.length, 12);
+    expect(edits, 24);
+    for (final entry in manager.layers) {
+      manager.remove(entry.id);
+    }
+    expect(manager.layers, isEmpty);
+    manager.restoreOrion();
+    expect(manager.layers, NebulaSceneManager.orion);
+    manager.dispose();
+  });
+
+  test('asset choices are type-safe and survive duplication', () {
+    final manager = NebulaSceneManager([]);
+    final rim = manager.add(NebulaLayerKind.rim,
+        baseAsset: NebulaBaseAsset.diffuseEdge);
+    final copy = manager.duplicate(rim.id);
+    expect(copy.baseAsset, rim.baseAsset);
+    expect(
+        () =>
+            manager.update(copy.copyWith(baseAsset: NebulaBaseAsset.thinDust)),
+        throwsArgumentError);
+    expect(
+        () => manager.add(NebulaLayerKind.body,
+            baseAsset: NebulaBaseAsset.softCore),
+        throwsArgumentError);
+    expect(manager.layers.length, 2);
+    manager.update(copy.copyWith(baseAsset: NebulaBaseAsset.broadEmission));
+    expect(manager.layers.first.baseAsset, NebulaBaseAsset.diffuseEdge);
+    manager.dispose();
+  });
+
+  test(
+      'stack renders the original Orion frame and supports repeated passes at a held time',
+      () async {
+    const palette = NebulaPalette();
+    final art = NebulaArtwork.acquire(42,
+        bundle: testBundle, directory: 'assets/presets/v2/42');
+    await art.ready;
+    final model = NebulaComposition(art, 42);
+    final manager = NebulaSceneManager();
+    void refresh() =>
+        model.configure(manager.layers, NebulaTheme.orion, palette, .64);
+    manager.addListener(refresh);
+    refresh();
+    final phase = NebulaPhase();
+    final gas = CloudLayer(phase, art['gas'], CloudPass.gas, palette.gas)
+      ..setGradient(palette.gradient, palette.gas);
+    final rim = CloudLayer(phase, art['rim'], CloudPass.rim, palette.rim)
+      ..setRimProfile(palette.rim, .5, packed: true);
+    final dust = CloudLayer(phase, art['dust'], CloudPass.dust, palette.dust);
+    final original = FxScene([
+      gas,
+      rim,
+      dust,
+      StarLayer(phase, art['stars'], 42, .64, palette.stars)
+    ]);
+    Future<Uint8List> frame(FxScene scene) async {
+      final recorder = PictureRecorder();
+      scene.paint(Canvas(recorder), const Size(300, 200));
+      final pic = recorder.endRecording(), image = await pic.toImage(300, 200);
+      final bytes = (await image.toByteData())!.buffer.asUint8List();
+      image.dispose();
+      pic.dispose();
+      return bytes;
+    }
+
+    try {
+      const held = Duration(seconds: 3);
+      model.scene.seek(held);
+      original.seek(held);
+      final orion = await frame(original);
+      expect(await frame(model.scene), orion);
+      for (final kind in NebulaLayerKind.values) {
+        final copy = manager.duplicate(kind.name);
+        manager
+            .update(copy.copyWith(offset: const Offset(.18, .06), scale: .85));
+        expect(await frame(model.scene), isNot(orderedEquals(orion)),
+            reason: kind.name);
+        manager.update(manager.layers
+            .singleWhere((l) => l.id == copy.id)
+            .copyWith(visible: false));
+        expect(await frame(model.scene), orion);
+        manager.remove(copy.id);
+      }
+      for (final layer in manager.layers) {
+        for (final asset in layer.kind.bases.skip(1)) {
+          manager.update(layer.copyWith(baseAsset: asset));
+          expect(await frame(model.scene), isNot(orderedEquals(orion)),
+              reason: asset.label);
+        }
+        manager.update(layer);
+      }
+      final loopTheme = NebulaTheme.orion.copyWith(loopSeconds: 60);
+      final altered = [
+        for (final l in manager.layers)
+          l.kind == NebulaLayerKind.body
+              ? l.copyWith(localDrift: .7, followSceneFlow: false)
+              : l
+      ];
+      model.configure(altered, loopTheme, palette, .64);
+      final start = await frame(model.scene);
+      model.scene.seek(held + const Duration(seconds: 60));
+      expect(await frame(model.scene), start);
+      model.scene.seek(held + const Duration(seconds: 12));
+      expect(await frame(model.scene), isNot(orderedEquals(start)));
+      final star = manager.layers.last.copyWith(twinkleStrength: 0);
+      model.configure([star], loopTheme, palette, .64);
+      final steady = await frame(model.scene);
+      model.scene.seek(held);
+      expect(await frame(model.scene), steady);
+      refresh();
+      manager.move('dust', 0);
+      expect(await frame(model.scene), isNot(orderedEquals(orion)));
+      manager.restoreOrion();
+      expect(model.scene.position, held);
+      expect(await frame(model.scene), orion);
+      for (final layer in manager.layers) {
+        manager.remove(layer.id);
+      }
+      expect(model.scene.animating, isFalse);
+      expect((await frame(model.scene)).every((b) => b == 0), isTrue);
+    } finally {
+      manager.dispose();
+      model.dispose();
+      original.dispose();
+      gas.dispose();
+      rim.dispose();
+      dust.dispose();
+      art.release();
+    }
+  });
+
   test('speed change anchors current visual phase', () {
     final phase = NebulaPhase()..setRate(0, 2);
     expect(phase.at(4), 8);
@@ -70,8 +232,12 @@ void main() {
       () async {
     final art = NebulaArtwork.acquire(42);
     await art.ready;
-    final a = NebulaComposition(art, 42, .64, const NebulaPalette());
-    final b = NebulaComposition(art, 42, .64, const NebulaPalette());
+    final a = NebulaComposition(art, 42)
+      ..configure(NebulaSceneManager.orion, NebulaTheme.orion,
+          const NebulaPalette(), .64);
+    final b = NebulaComposition(art, 42)
+      ..configure(NebulaSceneManager.orion, NebulaTheme.orion,
+          const NebulaPalette(), .64);
     Future<Uint8List> pixels(NebulaComposition model, Size size,
         [CloudLayer? layer]) async {
       final recorder = PictureRecorder();
@@ -80,7 +246,7 @@ void main() {
         model.scene.paint(canvas, size);
       } else {
         canvas.drawColor(
-            layer == model.rim
+            layer == model.rendererFor('rim')
                 ? const Color(0xff000000)
                 : const Color(0xffffffff),
             BlendMode.src);
@@ -98,16 +264,25 @@ void main() {
       const size = Size(320, 200);
       final initial = await pixels(a, size);
       expect(initial.where((v) => v > 200).length, greaterThan(1000));
-      const rim = Color(0xff7acafe);
-      a.setCrispness(rim, gas: 0, dust: 0, rim: 0);
+      void configure(
+              {required double gas,
+              required double dust,
+              required double rim}) =>
+          a.configure(
+              NebulaSceneManager.orion,
+              NebulaTheme.orion.copyWith(
+                  gasCrispness: gas, dustCrispness: dust, rimCrispness: rim),
+              const NebulaPalette(),
+              .64);
+      configure(gas: 0, dust: 0, rim: 0);
       final soft = await pixels(a, size);
-      a.setCrispness(rim, gas: 1, dust: 1, rim: 1);
+      configure(gas: 1, dust: 1, rim: 1);
       final sharp = await pixels(a, size);
       expect(soft, isNot(orderedEquals(initial)));
       expect(sharp, isNot(orderedEquals(soft)));
       expect(sharp, isNot(orderedEquals(initial)));
       expect(a.scene.position, Duration.zero);
-      a.setCrispness(rim, gas: .5, dust: .5, rim: .5);
+      configure(gas: .5, dust: .5, rim: .5);
       expect(await pixels(a, size), initial);
       // Measure each pass on its own so the cyan rim cannot account for
       // sharper interiors. Adjacent-pixel differences measure local contrast.
@@ -125,23 +300,27 @@ void main() {
         return sum;
       }
 
-      final layers = [a.gas, a.dust, a.rim];
+      final layers = [
+        (a.rendererFor('outer') as CloudLayer),
+        (a.rendererFor('dust') as CloudLayer),
+        (a.rendererFor('rim') as CloudLayer)
+      ];
       for (final layer in layers) {
         final neutral = await pixels(a, detailSize, layer);
         final others = layers.where((other) => other != layer).toList();
         final before = [
           for (final other in others) await pixels(a, detailSize, other)
         ];
-        void adjust(double value) => a.setCrispness(rim,
-            gas: layer == a.gas ? value : .5,
-            dust: layer == a.dust ? value : .5,
-            rim: layer == a.rim ? value : .5);
+        void adjust(double value) => configure(
+            gas: layer == (a.rendererFor('outer') as CloudLayer) ? value : .5,
+            dust: layer == (a.rendererFor('dust') as CloudLayer) ? value : .5,
+            rim: layer == (a.rendererFor('rim') as CloudLayer) ? value : .5);
         adjust(0);
         final soft = await pixels(a, detailSize, layer);
         adjust(1);
         final sharp = await pixels(a, detailSize, layer);
         expect(soft, isNot(orderedEquals(sharp)));
-        if (layer != a.rim) {
+        if (layer != (a.rendererFor('rim') as CloudLayer)) {
           expect(edgeEnergy(sharp), greaterThan(edgeEnergy(neutral) * 1.1),
               reason: layer.pass.name);
           expect(edgeEnergy(soft), lessThan(edgeEnergy(neutral) * .95),
@@ -161,14 +340,16 @@ void main() {
       }
       expect(changed, greaterThan(2500));
       expect(await pixels(b, size), initial);
-      a.gas.setGradient(const NebulaGradient(body: Color(0xff00ff00)),
+      (a.rendererFor('outer') as CloudLayer).setGradient(
+          const NebulaGradient(body: Color(0xff00ff00)),
           const Color(0xffffffff));
       expect(await pixels(a, size), isNot(orderedEquals(moving)));
-      a.stars.density = .1;
+      (a.rendererFor('stars') as StarLayer).density = .1;
       expect(await pixels(b, size), initial);
       await pixels(b, const Size(180, 320));
       expect(await pixels(b, size), initial);
-      expect(a.stars.stars[0].x, b.stars.stars[0].x);
+      expect((a.rendererFor('stars') as StarLayer).stars[0].x,
+          (b.rendererFor('stars') as StarLayer).stars[0].x);
     } finally {
       a.dispose();
       b.dispose();

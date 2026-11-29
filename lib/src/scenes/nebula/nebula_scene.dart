@@ -2,6 +2,9 @@ import 'package:flutter/widgets.dart';
 import '../../../engine.dart';
 import 'artwork.dart';
 import 'layers.dart';
+import 'motion.dart';
+import 'composition.dart';
+import 'manager.dart';
 import 'theme.dart';
 import 'generator.dart';
 
@@ -13,6 +16,7 @@ class NebulaScene extends StatefulWidget {
       double? density,
       double? speed,
       this.paused = false,
+      this.manager,
       NebulaPalette? palette,
       this.theme = NebulaTheme.orion,
       this.bakedRecipe = NebulaRecipe.orion,
@@ -33,6 +37,7 @@ class NebulaScene extends StatefulWidget {
   double get speed => _speed ?? theme.speed;
   NebulaPalette get palette => _palette ?? theme.palette;
   final bool paused;
+  final NebulaSceneManager? manager;
 
   /// Optional seed-to-asset-directory mapping produced by tool/bake_nebula.dart.
   /// Unlisted seeds are generated at runtime.
@@ -44,6 +49,7 @@ class NebulaScene extends StatefulWidget {
 class _NebulaSceneState extends State<NebulaScene> {
   NebulaArtwork? _current, _pending;
   NebulaComposition? _model;
+  final _motion = NebulaMotionTimeline();
   final _phase = NebulaPhase();
   Object? _error;
   int _request = 0;
@@ -51,6 +57,7 @@ class _NebulaSceneState extends State<NebulaScene> {
   void initState() {
     super.initState();
     _phase.setRate(0, widget.speed);
+    widget.manager?.addListener(_managerChanged);
   }
 
   @override
@@ -87,11 +94,10 @@ class _NebulaSceneState extends State<NebulaScene> {
     try {
       await art.ready;
       if (!mounted || request != _request) return;
-      final model = NebulaComposition(
-          art, widget.seed, widget.density, widget.palette,
-          timeline: _phase);
-      _style(model);
+      final model = NebulaComposition(art, widget.seed,
+          timeline: _phase, motionTimeline: _motion);
       model.scene.seek(_model?.scene.position ?? Duration.zero);
+      _style(model);
       final oldModel = _model, oldArt = _current;
       setState(() {
         _current = art;
@@ -118,6 +124,10 @@ class _NebulaSceneState extends State<NebulaScene> {
   @override
   void didUpdateWidget(NebulaScene oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.manager != widget.manager) {
+      oldWidget.manager?.removeListener(_managerChanged);
+      widget.manager?.addListener(_managerChanged);
+    }
     final model = _model;
     if (widget.speed != oldWidget.speed) {
       _phase.setRate(
@@ -129,31 +139,27 @@ class _NebulaSceneState extends State<NebulaScene> {
         widget.bakedSeeds[widget.seed] != oldWidget.bakedSeeds[oldWidget.seed])
       _select();
     if (model == null) return;
-    if (widget.theme != oldWidget.theme ||
+    if (widget.manager != oldWidget.manager ||
+        widget.theme != oldWidget.theme ||
         widget.palette != oldWidget.palette ||
         widget.density != oldWidget.density) _style(model);
     model.scene.invalidate();
   }
 
-  void _style(NebulaComposition model) {
-    final theme = widget.theme, palette = widget.palette;
-    model.stars.density = widget.density;
-    model.stars.tint = palette.stars;
-    model.gas.setGradient(palette.gradient, palette.gas, theme.exposure);
-    model.setCrispness(palette.rim,
-        gas: theme.gasCrispness,
-        dust: theme.dustCrispness,
-        rim: theme.rimCrispness);
-    model.dust.setTint(palette.dust);
-    model.rim.setOpacity(theme.rimStrength);
-    model.dust.setOpacity(theme.dustStrength);
-    for (final layer in [model.gas, model.rim, model.dust]) {
-      layer.setMotion(theme.motion);
-    }
+  void _managerChanged() {
+    final model = _model;
+    if (model != null) _style(model);
   }
+
+  void _style(NebulaComposition model) => model.configure(
+      widget.manager?.layers ?? NebulaSceneManager.orion,
+      widget.theme,
+      widget.palette,
+      widget.density);
 
   @override
   void dispose() {
+    widget.manager?.removeListener(_managerChanged);
     _request++;
     _model?.dispose();
     _current?.release();
@@ -172,6 +178,7 @@ class _NebulaSceneState extends State<NebulaScene> {
                 ? const SizedBox.expand()
                 : FxSceneView(
                     scene: model.scene,
+                    tabReturn: widget.theme.tabReturn,
                     paused: widget.paused || widget.speed == 0));
   }
 }

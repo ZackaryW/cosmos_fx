@@ -1,3 +1,4 @@
+import '../../engine/flutter/scene_view.dart' show FxTabReturn;
 import 'generator.dart';
 import 'layers.dart';
 
@@ -16,6 +17,9 @@ class NebulaTheme {
       this.rimStrength = 1,
       this.dustStrength = .94,
       this.motion = 1,
+      this.driftSpeed = 1,
+      this.loopSeconds = 0,
+      this.tabReturn = FxTabReturn.resume,
       this.density = .64,
       this.speed = 1})
       : gasCrispness = gasCrispness ?? crispness,
@@ -29,6 +33,8 @@ class NebulaTheme {
         assert(crispness >= 0 && crispness <= 1),
         assert(rimStrength >= 0 && rimStrength <= 1),
         assert(dustStrength >= 0 && dustStrength <= 1),
+        assert(driftSpeed >= 0 && driftSpeed <= 2),
+        assert(loopSeconds >= 0 && loopSeconds < double.infinity),
         assert(motion >= 0 && motion <= 2),
         assert(density >= 0 && density <= 1),
         assert(speed >= 0 && speed < double.infinity);
@@ -40,6 +46,11 @@ class NebulaTheme {
   /// Common starting value for any layer without an explicit setting.
   final double crispness;
   final double gasCrispness, dustCrispness, rimCrispness;
+
+  /// Zero selects continuous playback. Positive values are scene-time seconds.
+  final double loopSeconds;
+  final FxTabReturn tabReturn;
+  final double driftSpeed;
   final double exposure, rimStrength, dustStrength, motion, density, speed;
   NebulaTheme copyWith(
           {int? seed,
@@ -53,6 +64,9 @@ class NebulaTheme {
           double? rimStrength,
           double? dustStrength,
           double? motion,
+          double? driftSpeed,
+          double? loopSeconds,
+          FxTabReturn? tabReturn,
           double? density,
           double? speed}) =>
       NebulaTheme(
@@ -66,6 +80,9 @@ class NebulaTheme {
           rimCrispness: rimCrispness ?? crispness ?? this.rimCrispness,
           rimStrength: rimStrength ?? this.rimStrength,
           dustStrength: dustStrength ?? this.dustStrength,
+          driftSpeed: driftSpeed ?? this.driftSpeed,
+          tabReturn: tabReturn ?? this.tabReturn,
+          loopSeconds: loopSeconds ?? this.loopSeconds,
           motion: motion ?? this.motion,
           density: density ?? this.density,
           speed: speed ?? this.speed);
