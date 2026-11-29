@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
+import '../../engine/rendering/star_pixels.dart';
 
 /// Deterministic on both Dart VM and JavaScript (all products fit in 53 bits).
 class NebulaRandom {
@@ -303,24 +304,7 @@ class NebulaGenerator {
 
   NebulaSpritePixels starAtlas() {
     final result = NebulaSpritePixels(128, 64);
-    final angle = (lanePhase - 3) * .10,
-        c = math.cos(angle),
-        s = math.sin(angle);
-    for (var y = 0; y < 64; y++) {
-      for (var x = 0; x < 128; x++) {
-        final dx = (x % 64) - 31.5,
-            dy = y - 31.5,
-            r = math.sqrt(dx * dx + dy * dy);
-        var glow =
-            math.exp(-r * r / 7) + .48 * math.exp(-r * r / (35 + 25 * hue));
-        if (x >= 64) {
-          final a = (c * dx + s * dy).abs(), b = (c * dy - s * dx).abs();
-          glow +=
-              .9 * (math.exp(-a / 1.1 - b / 10) + math.exp(-b / 1.1 - a / 10));
-        }
-        result.set((y * 128 + x) * 4, 1, 1, 1, glow * _smooth((32 - r) / 4));
-      }
-    }
+    fillStarPixels(result.rgba, angle: (lanePhase - 3) * .10, halo: hue);
     return result;
   }
 }

@@ -10,3 +10,4 @@ export 'src/engine/flutter/effect_route.dart';
 export 'src/engine/particles/particle_pool.dart';
 export 'src/engine/particles/particle_slot_pool.dart';
 export 'src/engine/rendering/sprite_batch.dart';
+export 'src/engine/rendering/star_sprite_batch.dart';
