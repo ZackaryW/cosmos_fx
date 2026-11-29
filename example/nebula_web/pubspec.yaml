@@ -8,10 +8,14 @@ dependencies:
     sdk: flutter
   cosmos_fx:
     path: ../..
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
 flutter:
   uses-material-design: true
   assets:
     - assets/presets/v2/42/
+    - assets/previews/
   fonts:
     - family: Observatory
       fonts:
