@@ -40,6 +40,41 @@ void main() {
     clock.dispose();
     scene.dispose();
   });
+  for (final policy in FxTabReturn.values) {
+    testWidgets('tab return: $policy accounts for hidden time once',
+        (tester) async {
+      final scene = FxScene([Block('blue', [])..moving = true]);
+      final binding = tester.binding;
+      await tester.pumpWidget(FxSceneView(scene: scene, tabReturn: policy));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      final start = scene.position;
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await tester.pump(const Duration(seconds: 90));
+      expect(scene.position, start);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      final resumed = start +
+          (policy == FxTabReturn.catchUp
+              ? const Duration(seconds: 90)
+              : Duration.zero);
+      expect(scene.position, resumed);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(scene.position, resumed + const Duration(milliseconds: 16));
+      await tester.pumpWidget(
+          FxSceneView(scene: scene, paused: true, tabReturn: policy));
+      final held = scene.position;
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await tester.pump(const Duration(minutes: 3));
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpWidget(FxSceneView(scene: scene, tabReturn: policy));
+      await tester.pump();
+      expect(scene.position, held);
+      await tester.pumpWidget(const SizedBox());
+      scene.dispose();
+    });
+  }
+
   testWidgets('pause, idle, and wake reset elapsed baseline', (tester) async {
     final b = Block('blue', [])..moving = true;
     final scene = FxScene([b]);

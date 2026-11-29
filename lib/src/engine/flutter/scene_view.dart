@@ -3,11 +3,21 @@ import 'package:flutter/widgets.dart';
 import '../scene/scene.dart';
 import '../timing/clock.dart';
 
+/// Controls how an internally driven scene handles time spent offscreen.
+enum FxTabReturn { resume, catchUp }
+
 class FxSceneView extends StatefulWidget {
   const FxSceneView(
-      {super.key, required this.scene, this.clock, this.paused = false});
+      {super.key,
+      required this.scene,
+      this.clock,
+      this.paused = false,
+      this.tabReturn});
   final FxScene scene;
   final FxClock? clock;
+
+  /// Null keeps the host ticker's normal platform behavior.
+  final FxTabReturn? tabReturn;
 
   /// Suspends the internal ticker. For an external clock, use FxClock.setPaused.
   final bool paused;
@@ -16,13 +26,34 @@ class FxSceneView extends StatefulWidget {
 }
 
 class _FxSceneViewState extends State<FxSceneView>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   Ticker? _ticker;
   Duration? _last;
   bool _enabled = false;
+  bool _hidden = false;
+  Duration? _lastFrame, _catchUpFrom;
+
+  bool _isHidden(AppLifecycleState? state) =>
+      state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final hidden = _isHidden(state);
+    if (_hidden == hidden) return;
+    _hidden = hidden;
+    if (hidden &&
+        widget.tabReturn == FxTabReturn.catchUp &&
+        (_ticker?.isActive ?? false)) {
+      _catchUpFrom ??= _lastFrame;
+    }
+    _sync();
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _hidden = _isHidden(WidgetsBinding.instance.lifecycleState);
     _attach();
   }
 
@@ -50,7 +81,9 @@ class _FxSceneViewState extends State<FxSceneView>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _enabled = TickerMode.valuesOf(context).enabled;
+    // Flutter 3.27 also subscribes this context to inherited ticker changes.
+    // ignore: deprecated_member_use
+    _enabled = TickerMode.of(context);
     _sync();
   }
 
@@ -61,20 +94,25 @@ class _FxSceneViewState extends State<FxSceneView>
       oldWidget.clock?.removeListener(_external);
       oldWidget.scene.removeListener(_sync);
       _last = null;
+      _catchUpFrom = null;
+      _lastFrame = null;
       _attach();
     }
     _sync();
   }
 
   void _sync() {
-    final run = widget.clock == null &&
+    final active = widget.clock == null &&
         !widget.paused &&
         _enabled &&
         widget.scene.animating;
+    if (!active || widget.tabReturn != FxTabReturn.catchUp) _catchUpFrom = null;
+    final run = active && (widget.tabReturn == null || !_hidden);
     if (run) {
       final ticker = _ticker ??= createTicker(_tick);
       if (!ticker.isActive) {
         _last = null;
+        _lastFrame = null;
         ticker.start();
       }
     } else if (_ticker?.isActive ?? false) {
@@ -84,7 +122,11 @@ class _FxSceneViewState extends State<FxSceneView>
   }
 
   void _tick(Duration now) {
-    final delta = now - (_last ?? now);
+    final frame = SchedulerBinding.instance.currentSystemFrameTimeStamp;
+    final from = _catchUpFrom;
+    final delta = from == null ? now - (_last ?? now) : frame - from;
+    _catchUpFrom = null;
+    _lastFrame = frame;
     _last = now;
     widget.scene.advance(delta);
   }
@@ -93,6 +135,7 @@ class _FxSceneViewState extends State<FxSceneView>
   void dispose() {
     widget.scene.removeListener(_sync);
     widget.clock?.removeListener(_external);
+    WidgetsBinding.instance.removeObserver(this);
     _ticker?.dispose();
     super.dispose();
   }
