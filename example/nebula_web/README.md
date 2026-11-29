@@ -18,3 +18,7 @@ In **Scene → Motion**, drift amount sets the extent of all cloud movement, and
 Playback is continuous by default. Choose a 30, 60, 120 or 240 second loop to make the whole scene repeat seamlessly. Durations use scene time, so 2× plays a loop in half the wall-clock time. Loop mode fits each moving oscillator to whole cycles, so nearby rate settings can produce the same tempo. The public theme accepts other positive loop durations.
 
 When returning to a hidden tab, Orion resumes from its last frame. Choose **Catch up to elapsed time** to include the time away. Explicit pause takes precedence.
+
+## Deploy to GitHub Pages
+
+In the repository's **Settings → Pages**, select **GitHub Actions** as the source. A push to `main` or a manual run of **Deploy nebula demo to Pages** builds this example for the repository's Pages base path. The `github-pages` deployment shows the live URL.
