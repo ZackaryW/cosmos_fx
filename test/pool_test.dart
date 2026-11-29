@@ -24,4 +24,64 @@ void main() {
     });
     expect(zero.allocatedCount, 0);
   });
+
+  test('clear reuses both previously free and newly released slots', () {
+    var created = 0;
+    final pool = ParticlePool(2, () => [created++]);
+    const short = Duration(milliseconds: 1);
+    const long = Duration(seconds: 2);
+    final original = <List<int>>{};
+    pool.emit(short, original.add);
+    pool.emit(long, original.add);
+    pool.advance(short);
+    pool.clear();
+    pool.clear();
+    expect(pool.active, isEmpty);
+    expect(pool.allocatedCount, 2);
+    expect(pool.capacity, 2);
+
+    final reused = <List<int>>{};
+    pool.emit(long, reused.add);
+    pool.emit(short, reused.add);
+    expect(reused, original);
+    expect(created, 2);
+    expect(pool.active.map((slot) => slot.age), [Duration.zero, Duration.zero]);
+    expect(pool.active.map((slot) => slot.lifetime), [long, short]);
+  });
+
+  test('resize trims free slots, keeps newest survivors and grows lazily', () {
+    var created = 0;
+    final pool = ParticlePool(4, () => [created++]);
+    const tick = Duration(milliseconds: 1);
+    const long = Duration(seconds: 1);
+    for (final life in [long, tick, long, long]) {
+      pool.emit(life, (_) {});
+    }
+    pool.advance(tick);
+    final survivors = pool.active.skip(1).toList();
+    pool.resize(3);
+    expect(pool.allocatedCount, 3);
+    expect(pool.active.map((slot) => slot.value.single), [0, 2, 3]);
+    pool.resize(2);
+    pool.resize(2);
+    expect(() => pool.resize(-1), throwsRangeError);
+    expect(pool.capacity, 2);
+    expect(pool.allocatedCount, 2);
+    expect(pool.active, orderedEquals(survivors));
+    expect(
+        pool.active.every((s) => s.age == tick && s.lifetime == long), isTrue);
+    pool.emit(long, (data) => data[0] = 4);
+    expect(pool.active.map((s) => s.value.single), [3, 4]);
+
+    pool.resize(0);
+    pool.emit(long, (_) => fail('zero capacity'));
+    expect(pool.activeCount, 0);
+    expect(pool.allocatedCount, 0);
+    pool.resize(8);
+    expect(pool.allocatedCount, 0);
+    expect(created, 4);
+    pool.emit(long, (_) {});
+    expect(created, 5);
+    expect(pool.allocatedCount, 1);
+  });
 }

@@ -19,16 +19,36 @@ final class _Slot<T> extends LinkedListEntry<_Slot<T>>
 }
 
 class ParticlePool<T> {
-  ParticlePool(this.capacity, this.create) {
+  ParticlePool(int capacity, this.create) : _capacity = capacity {
     if (capacity < 0) throw RangeError.value(capacity);
   }
-  final int capacity;
+  int _capacity;
+  int get capacity => _capacity;
   final T Function() create;
   final _active = LinkedList<_Slot<T>>();
   final _free = <_Slot<T>>[];
   Iterable<ParticleSlot<T>> get active => _active.map((slot) => slot);
   int get activeCount => _active.length;
   int get allocatedCount => _active.length + _free.length;
+
+  /// Releases every active slot while keeping its payload for future emissions.
+  void clear() {
+    while (_active.isNotEmpty) {
+      _free.add(_active.first..unlink());
+    }
+  }
+
+  /// Keeps the newest particles that fit and drops storage above [capacity].
+  /// Increasing the capacity leaves allocation to subsequent emissions.
+  void resize(int capacity) {
+    if (capacity < 0) throw RangeError.value(capacity);
+    while (_active.length > capacity) {
+      _active.first.unlink();
+    }
+    final spare = capacity - _active.length;
+    if (_free.length > spare) _free.removeRange(spare, _free.length);
+    _capacity = capacity;
+  }
 
   void emit(Duration lifetime, void Function(T value) reset) {
     if (lifetime <= Duration.zero) throw ArgumentError.value(lifetime);
