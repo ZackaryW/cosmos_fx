@@ -1,4 +1,4 @@
-import 'dart:collection';
+import 'particle_slot_pool.dart';
 
 /// The pool owns the slot and its age. The emitter resets the payload on reuse.
 abstract interface class ParticleSlot<T> {
@@ -7,9 +7,8 @@ abstract interface class ParticleSlot<T> {
   Duration get lifetime;
 }
 
-final class _Slot<T> extends LinkedListEntry<_Slot<T>>
-    implements ParticleSlot<T> {
-  _Slot(this.value);
+final class _TimedSlot<T> implements ParticleSlot<T> {
+  _TimedSlot(this.value);
   @override
   final T value;
   @override
@@ -18,71 +17,37 @@ final class _Slot<T> extends LinkedListEntry<_Slot<T>>
   Duration lifetime = Duration.zero;
 }
 
+/// A bounded pool with engine-managed age and finite lifetimes.
 class ParticlePool<T> {
-  ParticlePool(int capacity, this.create) : _capacity = capacity {
-    if (capacity < 0) throw RangeError.value(capacity);
-  }
-  int _capacity;
-  int get capacity => _capacity;
+  ParticlePool(int capacity, this.create)
+      : _slots = ParticleSlotPool(capacity, () => _TimedSlot(create()));
+
   final T Function() create;
-  final _active = LinkedList<_Slot<T>>();
-  final _free = <_Slot<T>>[];
-  Iterable<ParticleSlot<T>> get active => _active.map((slot) => slot);
-  int get activeCount => _active.length;
-  int get allocatedCount => _active.length + _free.length;
+  final ParticleSlotPool<_TimedSlot<T>> _slots;
+  int get capacity => _slots.capacity;
+  Iterable<ParticleSlot<T>> get active => _slots.active;
+  int get activeCount => _slots.activeCount;
+  int get allocatedCount => _slots.allocatedCount;
 
-  /// Releases every active slot while keeping its payload for future emissions.
-  void clear() {
-    while (_active.isNotEmpty) {
-      _free.add(_active.first..unlink());
-    }
-  }
-
-  /// Keeps the newest particles that fit and drops storage above [capacity].
-  /// Increasing the capacity leaves allocation to subsequent emissions.
-  void resize(int capacity) {
-    if (capacity < 0) throw RangeError.value(capacity);
-    while (_active.length > capacity) {
-      _active.first.unlink();
-    }
-    final spare = capacity - _active.length;
-    if (_free.length > spare) _free.removeRange(spare, _free.length);
-    _capacity = capacity;
-  }
+  /// Releases active slots and retains their payloads for reuse.
+  void clear() => _slots.clear();
+  /// Keeps the newest survivors when shrinking and allocates lazily on growth.
+  void resize(int capacity) => _slots.resize(capacity);
 
   void emit(Duration lifetime, void Function(T value) reset) {
     if (lifetime <= Duration.zero) throw ArgumentError.value(lifetime);
-    if (capacity == 0) return;
-    late final _Slot<T> slot;
-    if (_free.isNotEmpty) {
-      slot = _free.removeLast();
-    } else if (_active.length == capacity) {
-      slot = _active.first..unlink();
-    } else {
-      slot = _Slot(create());
-    }
-    try {
+    _slots.emit((slot) {
       reset(slot.value);
-    } catch (_) {
-      _free.add(slot);
-      rethrow;
-    }
-    slot.age = Duration.zero;
-    slot.lifetime = lifetime;
-    _active.add(slot);
+      slot.age = Duration.zero;
+      slot.lifetime = lifetime;
+    });
   }
 
   void advance(Duration delta) {
     if (delta.isNegative) throw ArgumentError.value(delta);
-    var slot = _active.firstOrNull;
-    while (slot != null) {
-      final next = slot.next;
+    _slots.releaseWhere((slot) {
       slot.age += delta;
-      if (slot.age >= slot.lifetime) {
-        slot.unlink();
-        _free.add(slot);
-      }
-      slot = next;
-    }
+      return slot.age >= slot.lifetime;
+    });
   }
 }

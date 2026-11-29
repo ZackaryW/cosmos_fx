@@ -8,4 +8,5 @@ export 'src/engine/timing/clock.dart';
 export 'src/engine/flutter/scene_view.dart';
 export 'src/engine/flutter/effect_route.dart';
 export 'src/engine/particles/particle_pool.dart';
+export 'src/engine/particles/particle_slot_pool.dart';
 export 'src/engine/rendering/sprite_batch.dart';

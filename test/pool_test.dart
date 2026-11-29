@@ -84,4 +84,68 @@ void main() {
     expect(created, 5);
     expect(pool.allocatedCount, 1);
   });
+
+  test('caller-managed slots share eviction order and recycle selectively', () {
+    var allocations = 0;
+    final pool = ParticleSlotPool(3, () => [allocations++]);
+    void emit(int value) => pool.emit((slot) => slot[0] = value);
+    emit(1);
+    emit(2);
+    emit(3);
+    final middle = pool.active.elementAt(1);
+    pool.releaseWhere((slot) => slot.single.isEven);
+    emit(4);
+    expect(pool.active.map((slot) => slot.single), [1, 3, 4]);
+    expect(pool.active.last, same(middle));
+    emit(5);
+    expect(pool.active.map((slot) => slot.single), [3, 4, 5]);
+    pool.resize(1);
+    expect(pool.active.single.single, 5);
+    pool.clear();
+    emit(6);
+    expect(pool.allocatedCount, 1);
+    expect(allocations, 3);
+  });
+
+  test('reset cannot shrink the pool while a slot is being emitted', () {
+    var created = 0;
+    final pool = ParticleSlotPool(1, () => [created++]);
+    expect(() => pool.emit((_) => pool.resize(0)), throwsStateError);
+    expect(pool.capacity, 1);
+    expect(pool.activeCount, 0);
+    expect(pool.allocatedCount, 1);
+
+    pool.emit((slot) => slot[0] = 42);
+    expect(created, 1);
+    expect(pool.active.single, [42]);
+    pool.resize(0);
+    expect(pool.allocatedCount, 0);
+  });
+
+  test('factory and release callbacks cannot reenter the same pool', () {
+    late ParticleSlotPool<int> pool;
+    var first = true;
+    pool = ParticleSlotPool(1, () {
+      if (first) {
+        first = false;
+        pool.clear();
+      }
+      return 7;
+    });
+    expect(() => pool.emit((_) {}), throwsStateError);
+    expect(pool.allocatedCount, 0);
+    pool.emit((_) {});
+    expect(
+        () => pool.releaseWhere((_) {
+              pool.emit((_) {});
+              return true;
+            }),
+        throwsStateError);
+    expect(pool.active.single, 7);
+    pool.releaseWhere((_) {
+      expect(() => pool.releaseWhere((_) => false), throwsStateError);
+      return true;
+    });
+    expect(pool.activeCount, 0);
+  });
 }
