@@ -1,8 +1,25 @@
 # cosmos_fx
 
-A Flutter effects engine with a procedural Orion nebula. Use `package:cosmos_fx/engine.dart` to compose layers, sample keyframes, reuse particle slots and batch sprites. Use `package:cosmos_fx/scenes.dart` for the ready-to-run scene.
+A Flutter effects engine for drawing many stars, recycling particles and driving animations from route progress. It includes a procedural Orion nebula you can use as a full-screen background or compose from individual gas, rim, dust and star layers.
 
 Requires Flutter 3.27.0 or later and Dart 3.6 or later in the Dart 3 series.
+
+## Get started
+
+```sh
+flutter pub add cosmos_fx
+```
+
+Run this as your app's `main.dart` to see the default nebula. It generates its own artwork from seed 42.
+
+```dart
+import 'package:cosmos_fx/scenes.dart';
+import 'package:flutter/widgets.dart';
+
+void main() => runApp(const NebulaScene());
+```
+
+Import `package:cosmos_fx/engine.dart` for the reusable engine APIs below. Import `package:cosmos_fx/scenes.dart` for the nebula widget, theme and layer manager.
 
 ## Pool particles
 
@@ -27,7 +44,7 @@ final result = await Navigator.of(context).push(
 );
 ```
 
-Flutter drives the transition. Implement `FxLayer.sample` to map zero through one second to the effect's pose. Returning through the same progress retraces the effect, including when a push is interrupted. Set `reverseDuration` to give the return trip its own duration.
+Flutter drives the transition. Implement `FxLayer.sample` to map zero through one second to the effect's pose. Returning through the same progress retraces the effect, including when a push is interrupted. Set `reverseDuration` to give the return trip its own duration. Set `respectReducedMotion: true` to settle immediately when the system disables animations, or supply `tapToFinishWithin` to let a tap shorten the remaining flight.
 
 ## Display a nebula
 
@@ -92,6 +109,10 @@ The four PNGs for Orion total about 2.68 MiB. Loading them skips noise generatio
 
 ## Run and verify
 
+The nebula web demo opens with Orion. Use its collapsible inspector to edit the palette, reorder layers or tune their motion. After the first Pages deployment, you can open the [demo in your browser](https://zackaryw.github.io/cosmos_fx/).
+
+To run it from a checkout, use:
+
 ```sh
 cd example/nebula_web
 flutter pub get
@@ -99,3 +120,5 @@ flutter run -d chrome
 ```
 
 Run `flutter analyze`, `flutter test` and `dart run tool/test_web.dart` from the repository root. The web test launcher stages the example preset and the locally installed CanvasKit renderer for Chrome.
+
+To inspect particle slot reuse, run the same Chrome commands from `example/extend_engine`.

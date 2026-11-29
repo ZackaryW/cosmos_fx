@@ -1,0 +1,13 @@
+# Pub uses this file in place of .gitignore.
+.dart_tool/
+.packages
+build/
+pubspec.lock
+pubspec_overrides.yaml
+doc/api/
+.flutter-plugins*
+.env*
+.github/
+.gitattributes
+.zmem/
+/openspec/
